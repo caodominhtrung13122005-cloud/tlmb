@@ -1,0 +1,4 @@
+windows/** linguist-generated=true
+linux/** linguist-generated=true
+macos/** linguist-generated=true
+*.dart linguist-detectable=true
