@@ -7,7 +7,10 @@ import '../models/history_filter.dart';
 import '../models/listening_status.dart';
 import '../models/sound_category.dart';
 import '../models/sound_event.dart';
+import '../services/alerts/alert_feedback_service.dart';
+import '../services/audio/android_sound_sensor_service.dart';
 import '../services/audio/sound_sensor_service.dart';
+import '../services/database/local_sound_repository.dart';
 import '../services/database/sound_repository.dart';
 
 /// Nhóm sự kiện theo ngày cho màn hình Lịch sử (ví dụ: "Hôm nay", "Hôm qua").
@@ -28,6 +31,7 @@ class AppController extends ChangeNotifier {
   AppController({
     required this.sensorService,
     required this.repository,
+    this.alertFeedbackService = const NoopAlertFeedbackService(),
     DateTime Function()? nowProvider,
   }) : _nowProvider = nowProvider ?? DateTime.now,
        _waveformSamples = List<double>.unmodifiable(
@@ -42,6 +46,7 @@ class AppController extends ChangeNotifier {
 
   final SoundSensorService sensorService;
   final SoundRepository repository;
+  final AlertFeedbackService alertFeedbackService;
   final DateTime Function() _nowProvider;
 
   StreamSubscription<List<double>>? _waveformSubscription;
@@ -67,6 +72,43 @@ class AppController extends ChangeNotifier {
   bool get isUsingMockSensor => sensorService.isMock;
   bool get isUsingMockDatabase => repository.isMock;
   bool get isUsingMockData => isUsingMockSensor || isUsingMockDatabase;
+
+  /// Mức tín hiệu tức thời tính theo **dBFS** từ micrô thật (`null` ở chế độ Mock
+  /// hoặc khi micrô đang tạm dừng). Không phải dB SPL.
+  double? get currentSignalDbfs {
+    final SoundSensorService service = sensorService;
+    if (service is AndroidSoundSensorService) {
+      return service.currentSignalDbfs;
+    }
+    return null;
+  }
+
+  /// Thông báo lỗi/quyền micrô từ cảm biến thật (nếu người dùng từ chối quyền
+  /// hoặc thiết bị không mở được micrô).
+  String? get sensorErrorMessage {
+    final SoundSensorService service = sensorService;
+    if (service is AndroidSoundSensorService) {
+      return service.lastErrorMessage;
+    }
+    return null;
+  }
+
+  bool get isMicrophonePermissionPermanentlyDenied {
+    final SoundSensorService service = sensorService;
+    if (service is AndroidSoundSensorService) {
+      return service.permissionState ==
+          MicrophonePermissionState.permanentlyDenied;
+    }
+    return false;
+  }
+
+  Future<bool> openAppPermissionSettings() async {
+    final SoundSensorService service = sensorService;
+    if (service is AndroidSoundSensorService) {
+      return service.openAppPermissionSettings();
+    }
+    return false;
+  }
 
   // --- Điều hướng 5 tab ---
 
@@ -118,10 +160,14 @@ class AppController extends ChangeNotifier {
 
     if (startListeningImmediately) {
       await sensorService.startListening();
-      _listeningStatus = ListeningStatus.listening;
+      _listeningStatus = sensorService.status;
     } else {
       await sensorService.pauseListening();
       _listeningStatus = ListeningStatus.paused;
+    }
+
+    if (!isUsingMockSensor && _settings.pushNotificationEnabled) {
+      unawaited(alertFeedbackService.requestNotificationPermissionIfNeeded());
     }
 
     _waveformSamples = List<double>.unmodifiable(
@@ -137,9 +183,10 @@ class AppController extends ChangeNotifier {
   bool get isListening => _listeningStatus.isListening;
   List<double> get waveformSamples => _waveformSamples;
 
-  /// Số loại âm thanh đang bật theo dõi (đồng bộ trực tiếp với Màn hình 2).
-  int get followedCategoryCount =>
-      _categories.where((category) => category.isEnabled).length;
+  /// Số loại âm thanh đang được hỗ trợ và bật theo dõi (đồng bộ trực tiếp với Màn hình 2).
+  int get followedCategoryCount => _categories
+      .where((category) => category.isSupported && category.isEnabled)
+      .length;
 
   /// Top 2 sự kiện gần đây nhất hiển thị ở phần "Phát hiện gần đây".
   List<SoundEvent> get recentEvents =>
@@ -161,11 +208,12 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> resumeListening() async {
-    if (_listeningStatus == ListeningStatus.listening) {
+    if (_listeningStatus == ListeningStatus.listening &&
+        sensorService.status == ListeningStatus.listening) {
       return;
     }
     await sensorService.startListening();
-    _listeningStatus = ListeningStatus.listening;
+    _listeningStatus = sensorService.status;
     notifyListeners();
   }
 
@@ -187,7 +235,9 @@ class AppController extends ChangeNotifier {
   List<SoundCategory> get filteredCategories {
     if (_categoryFilter == SoundCategoryFilter.followingOnly) {
       return List<SoundCategory>.unmodifiable(
-        _categories.where((category) => category.isEnabled),
+        _categories.where(
+          (category) => category.isSupported && category.isEnabled,
+        ),
       );
     }
     return categories;
@@ -203,7 +253,13 @@ class AppController extends ChangeNotifier {
 
   Future<void> setCategoryEnabled(String categoryId, bool isEnabled) async {
     final int index = _categories.indexWhere((c) => c.id == categoryId);
-    if (index == -1 || _categories[index].isEnabled == isEnabled) {
+    if (index == -1) {
+      return;
+    }
+    if (!_categories[index].isSupported) {
+      return;
+    }
+    if (_categories[index].isEnabled == isEnabled) {
       return;
     }
 
@@ -222,7 +278,7 @@ class AppController extends ChangeNotifier {
   }
 
   Set<String> get _enabledCategoryIds => _categories
-      .where((category) => category.isEnabled)
+      .where((category) => category.isSupported && category.isEnabled)
       .map((category) => category.id)
       .toSet();
 
@@ -349,6 +405,13 @@ class AppController extends ChangeNotifier {
 
   void clearHistoryCategoryFilter() => setHistoryCategory(null);
 
+  /// Xóa toàn bộ lịch sử sự kiện khỏi database và cập nhật giao diện.
+  Future<void> clearHistory() async {
+    await repository.clearEvents();
+    _events.clear();
+    notifyListeners();
+  }
+
   // --- Màn hình 5: Cài đặt ---
 
   DetectionSettings get settings => _settings;
@@ -378,6 +441,10 @@ class AppController extends ChangeNotifier {
     await repository.saveSettings(updated);
     _settings = updated;
     notifyListeners();
+
+    if (enabled && !isUsingMockSensor) {
+      unawaited(alertFeedbackService.requestNotificationPermissionIfNeeded());
+    }
   }
 
   Future<void> setVibrationEnabled(bool enabled) async {
@@ -418,13 +485,30 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    await repository.saveEvent(event);
+    final bool shouldNotify = _settings.pushNotificationEnabled;
+    final bool shouldVibrate = _settings.vibrationEnabled;
+    final bool anyAlertEnabled = shouldNotify || shouldVibrate;
+
+    final SoundEvent persistedEvent = event.copyWith(
+      alertSent: anyAlertEnabled,
+      isUnreadAlert: true,
+    );
+
+    await repository.saveEvent(persistedEvent);
     if (_isDisposed) {
       return;
     }
 
-    _events.insert(0, event);
+    _events.insert(0, persistedEvent);
     notifyListeners();
+
+    if (anyAlertEnabled) {
+      await alertFeedbackService.triggerAlert(
+        event: persistedEvent,
+        vibrate: shouldVibrate,
+        showNotification: shouldNotify,
+      );
+    }
   }
 
   // --- Tiện ích định dạng ngày ---
@@ -456,6 +540,10 @@ class AppController extends ChangeNotifier {
     unawaited(_waveformSubscription?.cancel());
     unawaited(_eventSubscription?.cancel());
     unawaited(sensorService.dispose());
+    final SoundRepository repo = repository;
+    if (repo is LocalSoundRepository) {
+      unawaited(repo.close());
+    }
     super.dispose();
   }
 }

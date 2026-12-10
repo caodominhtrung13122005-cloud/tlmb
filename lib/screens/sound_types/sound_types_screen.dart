@@ -71,10 +71,26 @@ class SoundTypesScreen extends StatelessWidget {
               padding: EdgeInsets.only(bottom: index == items.length - 1 ? 0 : 10),
               child: SoundSwitchTile(
                 title: category.name,
-                subtitle: category.description,
+                subtitle: category.isSupported
+                    ? category.description
+                    : '${category.description} · Chưa hỗ trợ AI',
                 value: category.isEnabled,
+                enabled: category.isSupported,
+                badgeLabel: category.isSupported ? null : 'Chờ AI',
                 onChanged: (bool enabled) =>
                     controller.setCategoryEnabled(category.id, enabled),
+                onDisabledTap: () {
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Nhận diện "${category.name}" sẽ được tích hợp bằng AI ở giai đoạn cuối kỳ.',
+                        ),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                },
               ),
             );
           }),

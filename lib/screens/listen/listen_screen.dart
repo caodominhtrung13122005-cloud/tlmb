@@ -21,6 +21,28 @@ class ListenScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool isListening = controller.isListening;
     final List<SoundEvent> recentEvents = controller.recentEvents;
+    final String? sensorError = controller.sensorErrorMessage;
+    final double? signalDbfs = controller.currentSignalDbfs;
+    final bool permanentlyDenied =
+        controller.isMicrophonePermissionPermanentlyDenied;
+
+    final String heroCaption;
+    if (sensorError != null) {
+      heroCaption = sensorError;
+    } else if (isListening && signalDbfs != null) {
+      heroCaption =
+          'Micrô đang hoạt động · ${signalDbfs.toStringAsFixed(1)} dBFS';
+    } else {
+      heroCaption = controller.listeningStatus.microphoneCaption;
+    }
+
+    final String actionLabel = permanentlyDenied
+        ? 'Mở cài đặt quyền micrô'
+        : controller.listeningStatus.actionButtonLabel;
+
+    final VoidCallback actionHandler = permanentlyDenied
+        ? controller.openAppPermissionSettings
+        : controller.toggleListening;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
@@ -34,10 +56,10 @@ class ListenScreen extends StatelessWidget {
         _LiveListeningHeroCard(
           isListening: isListening,
           statusBadgeLabel: controller.listeningStatus.badgeLabel,
-          microphoneCaption: controller.listeningStatus.microphoneCaption,
-          actionButtonLabel: controller.listeningStatus.actionButtonLabel,
+          microphoneCaption: heroCaption,
+          actionButtonLabel: actionLabel,
           waveformSamples: controller.waveformSamples,
-          onToggleListening: controller.toggleListening,
+          onToggleListening: actionHandler,
         ),
         const SizedBox(height: 12),
         Row(
