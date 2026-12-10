@@ -80,7 +80,36 @@ class HistoryScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(section.title, style: AppTextStyles.sectionTitle),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          section.title,
+                          style: AppTextStyles.sectionTitle,
+                        ),
+                      ),
+                      if (sectionIndex == 0)
+                        TextButton(
+                          onPressed: () => _confirmClearHistory(context),
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.textSecondary,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Xóa lịch sử',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 10),
                   ...List<Widget>.generate(section.events.length, (int idx) {
                     final SoundEvent event = section.events[idx];
@@ -148,7 +177,9 @@ class HistoryScreen extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: _CategorySheetOption(
                       title: category.name,
-                      subtitle: category.description,
+                      subtitle: category.isSupported
+                          ? category.description
+                          : '${category.description} · Chờ AI cuối kỳ',
                       isSelected: selectedId == category.id,
                       onTap: () {
                         controller.setHistoryCategory(category.id);
@@ -163,6 +194,34 @@ class HistoryScreen extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<void> _confirmClearHistory(BuildContext context) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Xóa lịch sử sự kiện?'),
+          content: const Text(
+            'Toàn bộ sự kiện đã lưu trong cơ sở dữ liệu sẽ bị xóa.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Hủy'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Xóa'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      await controller.clearHistory();
+    }
   }
 
   Future<void> _showEventDetailSheet(BuildContext context, SoundEvent event) {
@@ -188,9 +247,16 @@ class HistoryScreen extends StatelessWidget {
                 Text(
                   event.alertSent
                       ? 'Trạng thái: Đã gửi cảnh báo'
-                      : 'Trạng thái: Chưa gửi cảnh báo',
+                      : 'Trạng thái: Chỉ lưu lịch sử (đã tắt thông báo & rung)',
                   style: AppTextStyles.cardTitle,
                 ),
+                if (event.decibelLevel != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Mức tín hiệu đo được: ${event.decibelLevel!.toStringAsFixed(1)} dBFS',
+                    style: AppTextStyles.cardSubtitle,
+                  ),
+                ],
                 if (controller.isUsingMockData) ...[
                   const SizedBox(height: 10),
                   const Text(

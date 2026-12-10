@@ -45,7 +45,10 @@ class AlertsScreen extends StatelessWidget {
         else
           _AlertHeroCard(
             event: alertEvent,
-            onOpenHistory: controller.openHistoryTab,
+            onOpenHistory: () {
+              controller.markAlertAsRead(alertEvent.id);
+              controller.openHistoryTab();
+            },
           ),
         const SizedBox(height: 20),
         const Text('Cách nhận cảnh báo', style: AppTextStyles.sectionTitle),
@@ -100,7 +103,9 @@ class _AlertHeroCard extends StatelessWidget {
           Text(event.title, style: AppTextStyles.heroTitle),
           const SizedBox(height: 4),
           Text(
-            DateFormatters.formatRelativeDateTime(event.detectedAt),
+            event.decibelLevel != null
+                ? '${DateFormatters.formatRelativeDateTime(event.detectedAt)} · ${event.decibelLevel!.toStringAsFixed(1)} dBFS'
+                : DateFormatters.formatRelativeDateTime(event.detectedAt),
             style: AppTextStyles.heroCaption,
           ),
           const SizedBox(height: 16),
